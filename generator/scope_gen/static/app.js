@@ -1,6 +1,6 @@
-// SCOPE — JavaScript minimal, sans framework : heures locales, filtres et
-// mise à jour en direct (la page relit etat.json et se remplace quand le
-// contenu change, en gardant filtres et sections dépliées).
+// SCOPE — JavaScript minimal, sans framework : heures locales, filtres du
+// volet et mise à jour en direct (la page relit etat.json et se remplace quand
+// le contenu change, en gardant filtres, lignes ouvertes ou fermées et défilement).
 (function () {
   "use strict";
 
@@ -12,48 +12,69 @@
     return m ? m.getAttribute("content") : "";
   }
 
-  // Dates dans le fuseau du navigateur.
+  // Dates dans le fuseau du navigateur. time.court : heure si aujourd'hui,
+  // date courte sinon (lignes et tuiles).
+  var heure = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+  var jour = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
   function localTimes(root) {
+    var today = new Date().toDateString();
     root.querySelectorAll("time[datetime]").forEach(function (t) {
       var d = new Date(t.getAttribute("datetime"));
-      if (!isNaN(d) && !t.title) { t.title = t.textContent; t.textContent = fmt.format(d); }
+      if (isNaN(d) || t.title) return;
+      t.title = fmt.format(d);
+      if (t.classList.contains("court")) t.textContent = d.toDateString() === today ? heure.format(d) : jour.format(d);
+      else t.textContent = fmt.format(d);
+    });
+    // « muet 3 h » : durée depuis la dernière nouvelle, recalculée sur place.
+    root.querySelectorAll(".muet[data-depuis]").forEach(function (m) {
+      var d = new Date(m.dataset.depuis);
+      if (isNaN(d)) return;
+      var min = Math.max(0, Math.floor((Date.now() - d) / 60000));
+      var txt = min < 60 ? min + " min" : min < 2880 ? Math.floor(min / 60) + " h" : Math.floor(min / 1440) + " j";
+      m.textContent = (m.dataset.prefixe || "muet") + " " + txt;
     });
   }
 
-  // --- Filtres (page projet), gardés dans l'URL : #depot=…&statut=… ----------
-  var form;
+  // --- Filtres du volet, gardés dans l'URL : #depot=…&statut=… --------------
+  // Boutons data-filtre-depot (cartes et puces de dépôts) et data-filtre-statut.
+  var filtre = { depot: "", statut: "" };
   function cards() { return Array.prototype.slice.call(document.querySelectorAll("#main .demande")); }
+  function existe(attr, v) {
+    return Array.prototype.some.call(document.querySelectorAll("[" + attr + "]"), function (b) {
+      return b.getAttribute(attr) === v;
+    });
+  }
 
   function readHash() {
-    if (!form) return;
     var p = new URLSearchParams(location.hash.slice(1));
-    ["depot", "statut"].forEach(function (k) {
-      var sel = form.elements[k];
-      var v = p.get(k) || "";
-      sel.value = Array.prototype.some.call(sel.options, function (o) { return o.value === v; }) ? v : "";
-    });
+    var depot = p.get("depot") || "", statut = p.get("statut") || "";
+    filtre.depot = depot && existe("data-filtre-depot", depot) ? depot : "";
+    filtre.statut = statut && existe("data-filtre-statut", statut) ? statut : "";
   }
 
   function apply(writeHash) {
-    if (!form) return;
-    var depot = form.elements.depot.value;
-    var statut = form.elements.statut.value;
+    var count = document.getElementById("count");
+    if (!count) return;
+    var depot = filtre.depot, statut = filtre.statut;
     var all = cards();
     var shown = 0;
     all.forEach(function (el) {
       var ok = (!depot || el.dataset.depot === depot) && (!statut || el.dataset.statut === statut);
       el.hidden = !ok;
-      if (ok) shown++;
+      if (ok && el.dataset.statut) shown++;
     });
     document.querySelectorAll("#main .bloc").forEach(function (s) {
       var c = s.querySelectorAll(".demande");
       if (!c.length) return;
       s.hidden = Array.prototype.every.call(c, function (el) { return el.hidden; });
     });
-    document.getElementById("count").textContent = shown + " demande(s)";
+    count.textContent = shown + " demande(s)";
     document.getElementById("no-match").hidden = shown > 0 || all.length === 0;
     document.querySelectorAll("[data-filtre-depot]").forEach(function (c) {
       c.setAttribute("aria-pressed", String(c.dataset.filtreDepot === depot));
+    });
+    document.querySelectorAll("[data-filtre-statut]").forEach(function (c) {
+      c.setAttribute("aria-pressed", String(c.dataset.filtreStatut === statut));
     });
     if (writeHash) {
       var p = new URLSearchParams();
@@ -64,28 +85,27 @@
     }
   }
 
-  // --- Panneau des dépôts (avec token) : repliable, état mémorisé ---------
-  var KEY = "scope.sidebar.collapsed";
-  function initSidebar() {
-    var layout = document.getElementById("layout");
-    var toggle = document.getElementById("sidebar-toggle");
-    if (!layout || !toggle) return;
-    function setCollapsed(c) {
-      layout.classList.toggle("collapsed", c);
-      toggle.setAttribute("aria-expanded", String(!c));
-      toggle.title = c ? "Déplier le panneau" : "Replier le panneau";
-      toggle.querySelector("[aria-hidden]").textContent = c ? "»" : "«";
-      toggle.querySelector(".sr-only").textContent = toggle.title;
+  // Délégation : les boutons sont remplacés à chaque mise à jour en direct.
+  document.addEventListener("click", function (ev) {
+    var t = ev.target.closest ? ev.target : ev.target.parentElement;
+    var b = t && t.closest("[data-filtre-depot], [data-filtre-statut], [data-ouvrir]");
+    if (!b || !document.getElementById("main").contains(b)) return;
+    if (b.hasAttribute("data-ouvrir")) {
+      var d = document.getElementById(b.dataset.ouvrir);
+      if (!d) return;
+      ev.preventDefault();
+      d.open = true;
+      d.scrollIntoView({ block: "start" });
+      return;
     }
-    var stored = null;
-    try { stored = localStorage.getItem(KEY); } catch (e) { /* stockage indisponible */ }
-    setCollapsed(stored === null ? window.matchMedia("(max-width: 860px)").matches : stored === "1");
-    toggle.addEventListener("click", function () {
-      var c = !layout.classList.contains("collapsed");
-      setCollapsed(c);
-      try { localStorage.setItem(KEY, c ? "1" : "0"); } catch (e) { /* ignoré */ }
-    });
-  }
+    if (b.hasAttribute("data-filtre-depot")) {
+      filtre.depot = filtre.depot === b.dataset.filtreDepot ? "" : b.dataset.filtreDepot;
+    } else {
+      var s = b.dataset.filtreStatut;
+      filtre.statut = s && filtre.statut === s ? "" : s;
+    }
+    apply(true);
+  });
 
   // --- Santé de l'application (projects/<projet>.yml : sante) ---------------
   // Appel direct depuis le navigateur (CORS requis), toutes les 60 s.
@@ -106,7 +126,7 @@
       var row = card.querySelector(".live");
       if (!row) return;
       if (typeof v !== "string" || !v) { row.hidden = true; return; }
-      var dd = row.querySelector("dd");
+      var dd = row.querySelector(".val");
       dd.textContent = "";
       var code = document.createElement("code");
       code.textContent = /^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v;
@@ -156,25 +176,14 @@
 
   function initPage() {
     localTimes(document);
-    initSidebar();
     showHealth();
-    form = document.getElementById("filters");
-    if (!form) return;
-    form.addEventListener("change", function () { apply(true); });
-    form.addEventListener("submit", function (ev) { ev.preventDefault(); });
-    document.querySelectorAll("[data-filtre-depot]").forEach(function (c) {
-      c.addEventListener("click", function () {
-        var sel = form.elements.depot;
-        sel.value = sel.value === c.dataset.filtreDepot ? "" : c.dataset.filtreDepot;
-        apply(true);
-      });
-    });
     readHash();
     apply(false);
   }
 
   window.addEventListener("hashchange", function () { readHash(); apply(false); });
   initPage();
+  setInterval(function () { localTimes(document); }, 60000); // « muet 3 h » avance
   if (document.getElementById("health")) { checkHealth(); setInterval(checkHealth, 60000); }
 
   // --- Mise à jour en direct ------------------------------------------------
@@ -201,12 +210,22 @@
     var doc = new DOMParser().parseFromString(html, "text/html");
     var main = doc.getElementById("main");
     if (!main) return;
-    var open = Array.prototype.map.call(document.querySelectorAll("#main details[open][id]"), function (d) { return d.id; });
+    // État ouvert ET fermé de chaque <details id> : la 1re ligne en cours arrive
+    // ouverte du serveur, elle doit rester fermée si on l'a fermée.
+    var etats = {};
+    document.querySelectorAll("#main details[id]").forEach(function (d) { etats[d.id] = d.open; });
     var y = window.scrollY;
+    var colonne = document.getElementById("colonne");
+    var yCol = colonne ? colonne.scrollTop : 0;
     document.getElementById("main").replaceWith(document.adoptNode(main));
     var footer = doc.querySelector("footer");
     if (footer) document.querySelector("footer").replaceWith(document.adoptNode(footer));
-    open.forEach(function (id) { var d = document.getElementById(id); if (d) d.open = true; });
+    Object.keys(etats).forEach(function (id) {
+      var d = document.getElementById(id);
+      if (d && d.tagName === "DETAILS") d.open = etats[id];
+    });
+    colonne = document.getElementById("colonne");
+    if (colonne) colonne.scrollTop = yCol;
     empreinte = doc.querySelector('meta[name="scope-empreinte"]').getAttribute("content");
     document.querySelector('meta[name="scope-empreinte"]').setAttribute("content", empreinte);
     document.title = doc.title;

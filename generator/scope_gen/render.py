@@ -1,4 +1,7 @@
-"""Génération du site statique : index.html, <projet>/index.html, data.json, etat.json."""
+"""Génération du site statique : index.html, <projet>/index.html, data.json, etat.json.
+
+L'accueil et les pages projet partagent la même mise en page : une colonne de
+tuiles (un projet par tuile) et le projet sélectionné dans un volet."""
 
 from __future__ import annotations
 
@@ -79,9 +82,9 @@ def _tpl(name: str) -> Template:
     return Template(resources.files("scope_gen.templates").joinpath(name).read_text(encoding="utf-8"))
 
 
-def page(title: str, body: str, root: str, generated: datetime, empreinte: str, intervalle: float, wide: bool = False) -> str:
+def page(title: str, body: str, root: str, generated: datetime, empreinte: str, intervalle: float, main_class: str = "") -> str:
     return _tpl("layout.html").substitute(
-        main_class="wide" if wide else "",
+        main_class=main_class,
         title=e(title),
         body=body,
         root=root,
@@ -106,56 +109,115 @@ def _points_html(d: Demande) -> str:
     return f'<ul class="pour-vous" aria-label="Pour vous">{"".join(lis)}</ul>'
 
 
-def _demande_html(d: Demande, maintenant: datetime, avec_projet: str | None = None) -> str:
-    attrs = f'id="{e(d.ident)}" data-depot="{e(d.depot)}" data-statut="{e(d.etat)}"'
-    fichier = f"{d.depot_chemin}/.scope/rapports/{d.fichier}"
-    if not d.valide:
-        return f"""<article class="card demande invalid" {attrs}>
-  <header class="meta">{fmt_dt(d.date)} <span class="depot">{e(d.depot)}</span> {badge(ILLISIBLE)}</header>
-  <p class="summary">Rapport illisible : <code>{e(fichier)}</code></p>
-  <p class="error">{e(d.erreur)}</p>
-</article>"""
-    actions = "".join(
+def _fichier(d: Demande) -> str:
+    return f"{d.depot_chemin}/.scope/rapports/{d.fichier}"
+
+
+def _actions_html(d: Demande, seulement: tuple[str, ...] | None = None) -> str:
+    actions = list(d.actions)
+    if d.pr and "pr" not in actions:
+        actions.append("pr")
+    return "".join(
         f'<span class="action a-{e(a)}">{e(f"PR #{d.pr}" if a == "pr" and d.pr else ACTION_LABELS[a])}</span>'
-        for a in d.actions
+        for a in actions
+        if seulement is None or a in seulement
     )
-    if d.pr and "pr" not in d.actions:
-        actions += f'<span class="action a-pr">PR #{d.pr}</span>'
+
+
+def _avertissements_html(d: Demande) -> str:
+    if not d.avertissements:
+        return ""
+    return '<p class="warning">' + " · ".join(e(a) for a in d.avertissements) + "</p>"
+
+
+def _fichier_html(d: Demande) -> str:
+    debut = f"Commencée {fmt_dt(d.debut)} · " if d.debut and d.debut != d.maj else ""
+    return f'<p class="fichier muted">{debut}<code>{e(_fichier(d))}</code></p>'
+
+
+def _demande_html(d: Demande, maintenant: datetime) -> str:
+    """Grande carte : réservée aux demandes qui attendent une réponse."""
+    attrs = f'id="{e(d.ident)}" data-depot="{e(d.depot)}" data-statut="{e(d.etat)}"'
+    actions = _actions_html(d)
     silence = (
         f'<p class="silence">Sans nouvelles depuis {fmt_dt(d.date)}</p>' if silencieuse(d, maintenant) else ""
     )
-    projet = f'<span class="projet">{e(avec_projet)}</span>' if avec_projet else ""
     branche = f'<span class="branche"><code>{e(d.branche)}</code></span>' if d.branche else ""
     agent = f'<span class="agent">{e(d.agent)}</span>' if d.agent else ""
     demande = f'<p class="requete">« {e(d.demande)} »</p>' if d.demande else ""
-    avert = (
-        '<p class="warning">' + " · ".join(e(a) for a in d.avertissements) + "</p>" if d.avertissements else ""
-    )
     detail_md = f'<div class="md">{render_markdown(d.detail_md)}</div>' if d.detail_md else ""
-    debut = f"Commencée {fmt_dt(d.debut)} · " if d.debut and d.debut != d.maj else ""
     return f"""<article class="card demande" {attrs}>
-  <header class="meta">{fmt_dt(d.date)} {projet}<span class="depot">{e(d.depot)}</span> {branche} {agent} {badge(d.etat)}</header>
+  <header class="meta">{fmt_dt(d.date)} <span class="depot">{e(d.depot)}</span> {branche} {agent} {badge(d.etat)}</header>
   {demande}
   <p class="summary">{render_inline(d.resume)}</p>
   {f'<p class="actions" aria-label="Actions">{actions}</p>' if actions else ''}
   {silence}
   {_points_html(d)}
-  {avert}
+  {_avertissements_html(d)}
   <details id="{e(d.ident)}-detail"><summary>Détail</summary>{detail_md}
-    <p class="fichier muted">{debut}<code>{e(fichier)}</code></p></details>
+    {_fichier_html(d)}</details>
 </article>"""
 
 
-def _section(ident: str, titre: str, demandes: list[Demande], maintenant: datetime, projets: dict[int, str] | None = None, vide: str = "", cls: str = "") -> str:
-    if not demandes and not vide:
-        return ""
-    cards = "\n".join(_demande_html(d, maintenant, (projets or {}).get(id(d))) for d in demandes)
-    n = f' <span class="n">{len(demandes)}</span>' if demandes else ""
-    contenu = cards or f'<p class="empty">{e(vide)}</p>'
-    return f"""<section class="bloc {cls}" id="{ident}" aria-labelledby="{ident}-titre">
-  <h2 id="{ident}-titre">{e(titre)}{n}</h2>
-  {contenu}
-</section>"""
+def _date_courte(dt: datetime | None) -> str:
+    """Heure si aujourd'hui, date courte sinon (mise en forme par app.js)."""
+    if not dt:
+        return '<span class="muted">—</span>'
+    txt = dt.astimezone(timezone.utc).strftime("%d/%m %H:%M")
+    return f'<time class="court" datetime="{e(iso(dt))}">{e(txt)}</time>'
+
+
+def _duree(depuis: datetime, maintenant: datetime) -> str:
+    minutes = max(0, int((maintenant - depuis).total_seconds() // 60))
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} h"
+    return f"{minutes // (24 * 60)} j"
+
+
+def _muet_html(d: Demande, maintenant: datetime, prefixe: str = "muet") -> str:
+    """« muet 3 h » : recalculé côté navigateur à partir de data-depuis."""
+    return (
+        f'<span class="muet" data-depuis="{e(iso(d.date))}" data-prefixe="{e(prefixe)}" '
+        f'title="Sans nouvelles depuis {e(d.date.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))}">'
+        f"{e(prefixe)} {e(_duree(d.date, maintenant))}</span>"
+    )
+
+
+def _ligne_html(d: Demande, maintenant: datetime, ouverte: bool = False) -> str:
+    """Ligne compacte dépliable : en cours, 7 derniers jours, plus anciennes."""
+    muet = silencieuse(d, maintenant)
+    cls = "row demande silence" if muet else "row demande"
+    date = _muet_html(d, maintenant) if muet else _date_courte(d.date)
+    etat = '<span class="badge s-attente">Sans nouvelles</span>' if muet else badge(d.etat)
+    if d.demande:
+        texte = f"{e(d.demande)}<em> · {render_inline(d.resume)}</em>"
+    else:
+        texte = render_inline(d.resume)
+    infos = [f"<code>{e(d.branche)}</code>" if d.branche else "", e(d.agent) if d.agent else ""]
+    infos.append(f"mis à jour {fmt_dt(d.date)}")
+    silence = f'<p class="silence">Sans nouvelles depuis {fmt_dt(d.date)}</p>' if muet else ""
+    toutes = _actions_html(d)
+    detail_md = f'<div class="md">{render_markdown(d.detail_md)}</div>' if d.detail_md else ""
+    return f"""<details class="{cls}" id="{e(d.ident)}" data-depot="{e(d.depot)}" data-statut="{e(d.etat)}"{" open" if ouverte else ""}>
+  <summary><span class="r-date">{date}</span><span class="r-depot">{e(d.depot)}</span><span class="r-texte">{texte}</span><span class="r-etat">{_actions_html(d, ("pr", "deploy"))}{etat}</span></summary>
+  <div class="corps">
+    <p class="meta">{" · ".join(x for x in infos if x)}</p>
+    {f'<p class="requete">« {e(d.demande)} »</p>' if d.demande else ""}
+    <p class="summary">{render_inline(d.resume)}</p>
+    {f'<p class="actions" aria-label="Actions">{toutes}</p>' if toutes else ""}
+    {silence}
+    {_points_html(d)}
+    {_avertissements_html(d)}
+    {detail_md}
+    {_fichier_html(d)}
+  </div>
+</details>"""
+
+
+def _lignes(demandes: list[Demande], maintenant: datetime, premiere_ouverte: bool = False) -> str:
+    return "\n".join(_ligne_html(d, maintenant, premiere_ouverte and i == 0) for i, d in enumerate(demandes))
 
 
 def _trier(demandes: list[Demande]) -> list[Demande]:
@@ -163,22 +225,11 @@ def _trier(demandes: list[Demande]) -> list[Demande]:
     return sorted(demandes, key=lambda d: (d.date or epoch, d.fichier), reverse=True)
 
 
-# --- Accueil ------------------------------------------------------------------------
 def en_attente_texte(n: int) -> str:
     """« Aucune action en attente », « 1 action en attente », « 3 actions en attente »."""
     if not n:
         return "Aucune action en attente"
     return f"{n} action{'s' if n > 1 else ''} en attente"
-
-
-def _section_attente(ident: str, demandes: list[Demande], maintenant: datetime) -> str:
-    """Bloc des attentes : le titre donne le compte, vide il ne montre que ce titre."""
-    cards = "\n".join(_demande_html(d, maintenant) for d in demandes)
-    cls = "attente" if demandes else "attente calme"
-    return f"""<section class="bloc {cls}" id="{ident}" aria-labelledby="{ident}-titre">
-  <h2 id="{ident}-titre">{e(en_attente_texte(len(demandes)))}</h2>
-  {cards}
-</section>"""
 
 
 def _ordre_projets(projets: list[Projet]) -> list[Projet]:
@@ -187,68 +238,42 @@ def _ordre_projets(projets: list[Projet]) -> list[Projet]:
     return sorted(projets, key=lambda p: (not p.attente, not p.en_cours, -(p.derniere or epoch).timestamp(), p.slug))
 
 
-def _projet_accueil(p: Projet, generated: datetime) -> str:
-    extra = []
-    if p.illisibles:
-        extra.append(f'<span class="badge s-illisible">{len(p.illisibles)} illisible(s)</span>')
-    if p.etats is not None:
-        extra.append(f'<span class="badge">{p.prs_ouvertes} PR ouverte(s)</span>')
-        erreurs = sum(1 for _r, st in p.etats if st and st.error)
-        if erreurs:
-            extra.append(f'<a class="badge s-echec" href="{e(p.slug)}/">{erreurs} dépôt(s) en erreur</a>')
-    blocs = []
+# --- Tuiles ---------------------------------------------------------------------------
+def _etat_projet(p: Projet) -> str:
+    return "attente" if p.attente else "actif" if p.en_cours else "calme"
+
+
+def _pastille_projet(p: Projet, long: bool = False) -> str:
     if p.attente:
-        blocs.append(_section_attente(f"attente-{p.slug}", _trier(p.attente), generated))
+        n = len(p.attente)
+        txt = en_attente_texte(n) if long else str(n)
+        return f'<span class="pill warn dot" title="{e(en_attente_texte(n))}">{e(txt)}</span>'
     if p.en_cours:
-        blocs.append(_section(f"en-cours-{p.slug}", "En cours", _trier(p.en_cours), generated, cls="en-cours"))
-    recentes = p.recentes(generated)
-    if recentes:
-        blocs.append(
-            f"""<details class="bloc recentes" id="recentes-{e(p.slug)}"><summary>7 derniers jours ({len(recentes)})</summary>
-  {"".join(_demande_html(d, generated) for d in recentes)}
-</details>"""
-        )
-    if not blocs:
-        blocs.append('<p class="empty">Rien depuis 7 jours.</p>')
-    return f"""<section class="projet-bloc" id="projet-{e(p.slug)}" aria-labelledby="projet-{e(p.slug)}-titre">
-  <header class="projet-entete">
-    <h2 id="projet-{e(p.slug)}-titre"><a class="projet-link" href="{e(p.slug)}/">{e(p.titre)}</a></h2>
-    <span class="badge {"s-attente" if p.attente else ""}">{e(en_attente_texte(len(p.attente)))}</span>
-    {" ".join(extra)}
-    <p class="muted">{len(p.demandes)} demande(s) · dernière activité {fmt_dt(p.derniere) if p.derniere else "—"} ·
-      {" ".join(f"<code>{e(x.nom)}</code>" for x in p.depots)}</p>
-  </header>
-  {"".join(blocs)}
-</section>"""
+        n = len(p.en_cours)
+        return f'<span class="pill info dot" title="{n} en cours">{e(f"{n} en cours" if long else n)}</span>'
+    return '<span class="pill">calme</span>'
 
 
-def render_home(projets: list[Projet], generated: datetime, empreinte: str, intervalle: float, alertes: list[str] | None = None) -> str:
-    n = sum(len(p.attente) for p in projets)
-    if projets:
-        resume = f'<p class="resume-attente {"attente" if n else "calme"}" id="attente">{e(en_attente_texte(n))}'
-        if n:
-            resume += " : " + ", ".join(
-                f'<a href="#projet-{e(p.slug)}">{e(p.titre)} ({len(p.attente)})</a>' for p in _ordre_projets(projets) if p.attente
-            )
-        resume += "</p>"
-        liste = "\n".join(_projet_accueil(p, generated) for p in _ordre_projets(projets))
-    else:
-        resume = ""
-        liste = (
-            '<p class="empty">Aucun rapport trouvé. Installez la consigne dans un dépôt avec '
-            "<code>./scope.sh init &lt;projet&gt; &lt;dossier-du-clone&gt;</code>, puis demandez quelque chose à votre agent.</p>"
-        )
-    alerte = (
-        '<div class="card error-box"><strong>Réglages ignorés (projects/*.yml)</strong><ul>'
-        + "".join(f"<li>{e(a)}</li>" for a in alertes)
-        + "</ul></div>"
-        if alertes
-        else ""
-    )
-    body = f"""{alerte}
-{resume}
-{liste}"""
-    return page("SCOPE", body, ".", generated, empreinte, intervalle)
+def _tuile_html(p: Projet, root: str, maintenant: datetime, courant: str | None) -> str:
+    stats = []
+    if p.en_cours:
+        stats.append(f"<span><b>{len(p.en_cours)}</b> en cours</span>")
+    if p.etats is not None and p.prs_ouvertes:
+        stats.append(f"<span><b>{p.prs_ouvertes}</b> PR</span>")
+    if p.illisibles:
+        n = len(p.illisibles)
+        stats.append(f'<span class="pill bad">{n} illisible{"s" if n > 1 else ""}</span>')
+    muettes = [d for d in p.en_cours if silencieuse(d, maintenant)]
+    if muettes:
+        recente = max(muettes, key=lambda d: d.date)
+        stats.append(_muet_html(recente, maintenant, "muet depuis"))
+    if not stats and p.derniere:
+        stats.append(f"<span>actif {_date_courte(p.derniere)}</span>")
+    courant_attr = f' aria-current="{courant}"' if courant else ""
+    return f"""<a class="tuile {_etat_projet(p)}" href="{root}/{e(p.slug)}/"{courant_attr}>
+  <div class="t-head"><span class="t-nom">{e(p.titre)}</span>{_pastille_projet(p)}</div>
+  {f'<div class="t-stats">{"".join(stats)}</div>' if stats else ""}
+</a>"""
 
 
 # --- Dépôts GitHub (avec token) -----------------------------------------------------
@@ -259,82 +284,103 @@ def _ext(url: str | None, label_html: str, cls: str = "") -> str:
     return f'<a href="{e(url)}"{c} rel="noopener noreferrer" target="_blank">{label_html}</a>'
 
 
+def _filtre_depot(nom: str, titre: str = "Afficher les demandes de ce clone") -> str:
+    return (
+        f'<button type="button" class="chip" data-filtre-depot="{e(nom)}" aria-pressed="false" '
+        f'title="{e(titre)}">{e(nom)}</button>'
+    )
+
+
 def _repo_html(repo: str, st: RepoStatus | None, clones: list[str]) -> str:
     nom = repo.rsplit("/", 1)[-1]
     url = f"https://github.com/{repo}"
-    rows = []
+    lignes = []
+    pills = []
+    prs = ""
     if st is None:
-        rows.append('<p class="muted">lecture en cours…</p>')
+        lignes.append('<p class="muted">lecture en cours…</p>')
     elif st.error:
-        rows.append(f'<p class="error">{e(st.error)}</p>')
+        lignes.append(f'<p class="error">{e(st.error)}</p>')
     else:
-        if st.warning:
-            rows.append(f'<p class="warning">{e(st.warning)}</p>')
-        if st.prs is not None:
-            n = f"{len(st.prs)}+" if st.prs_capped else str(len(st.prs))
-            items = "".join(
-                f'<li>{_ext(pr.url, f"#{pr.number} {e(pr.title)}")}'
-                f'{" <span class=badge>brouillon</span>" if pr.brouillon else ""}'
-                f'{f" <span class=muted>· {e(pr.auteur)}</span>" if pr.auteur else ""}</li>'
-                for pr in st.prs
-            )
-            liste = f'<ul class="prs">{items}</ul>' if items else ""
-            rows.append(f'<div><dt>PR ouvertes</dt><dd>{_ext(url + "/pulls", f"<strong>{e(n)}</strong>")}{liste}</dd></div>')
         c = st.last_commit
         if c:
-            branch = f' <span class="muted">sur <code>{e(st.default_branch)}</code></span>' if st.default_branch else ""
-            rows.append(
-                f'<div><dt>Dernier commit</dt><dd>{_ext(c.url, f"<code>{e(c.short)}</code>")} '
-                f'{fmt_dt(c.date) if c.date else ""}{branch}<span class="commit-msg">{e(c.message or "")}</span></dd></div>'
+            branche = f" <code>{e(st.default_branch)}</code>" if st.default_branch else ""
+            lignes.append(
+                f'<p class="repo-l commit">{_ext(c.url, f"<code>{e(c.short)}</code>")}{branche}'
+                f' {fmt_dt(c.date) if c.date else ""} <span class="commit-msg">{e(c.message or "")}</span></p>'
             )
         d = st.deploy
         if d:
+            titre = f"Déployé ({d.environnement})"
             if d.error:
-                state, version = f'<span class="badge" title="{e(d.error)}">version illisible</span>', ""
+                pills.append(f'<span class="badge" title="{e(titre)} : {e(d.error)}">version illisible</span>')
             else:
-                version = _ext(d.source_url, f"<code>{e(d.short)}</code>")
                 if d.en_attente == 0:
-                    state = '<span class="badge s-termine">à jour</span>'
+                    etat = '<span class="badge s-termine">à jour</span>'
                 elif d.en_attente:
-                    state = f'<span class="badge s-attente">{d.en_attente} commit(s) à déployer</span>'
+                    etat = f'<span class="badge s-attente">{d.en_attente} commit(s) à déployer</span>'
                 else:
-                    state = '<span class="badge">écart inconnu</span>'
-            rows.append(f"<div><dt>Déployé ({e(d.environnement)})</dt><dd>{version} {state}</dd></div>")
+                    etat = '<span class="badge">écart inconnu</span>'
+                pills.append(
+                    f'<span class="deploy" title="{e(titre)}">{_ext(d.source_url, f"<code>{e(d.short)}</code>")} {etat}</span>'
+                )
+        if st.prs is not None:
+            n = f"{len(st.prs)}+" if st.prs_capped else str(len(st.prs))
+            if st.prs:
+                pills.append(f'<span class="badge s-en-cours">{e(n)} PR</span>')
+                items = "".join(
+                    f'<li>{_ext(pr.url, f"#{pr.number} {e(pr.title)}")}'
+                    f'{" <span class=badge>brouillon</span>" if pr.brouillon else ""}'
+                    f'{f" <span class=muted>· {e(pr.auteur)}</span>" if pr.auteur else ""}</li>'
+                    for pr in st.prs
+                )
+                prs = (
+                    f'<details class="prs-liste" id="prs-{e(repo.replace("/", "-"))}"><summary>{e(n)} PR ouverte(s)</summary>'
+                    f'<ul class="prs">{items}</ul><p>{_ext(url + "/pulls", "Toutes les PR sur GitHub")}</p></details>'
+                )
+        if st.prs is None or st.warning:
+            pills.append(f'<span class="badge" title="{e(st.warning or "")}">PR non lues</span>')
     last_sha = st.last_commit.sha if st and st.last_commit else ""
     deploy_sha = st.deploy.version if st and st.deploy and st.deploy.version else ""
-    rows.append('<div class="live" hidden><dt>En production</dt><dd></dd></div>')
-    filtres = " ".join(
-        f'<button type="button" class="chip" data-filtre-depot="{e(c)}" title="Afficher les demandes de ce clone">{e(c)}</button>'
-        for c in clones
-    )
+    pills_html = f'<p class="repo-l">{" ".join(pills)}</p>' if pills else ""
     return f"""<li class="repo-card" data-repo-name="{e(nom)}" data-last-sha="{e(last_sha)}" data-deploy-sha="{e(deploy_sha)}">
-      <div class="repo-head">{_ext(url, e(repo), "repo-link")}</div>
-      <p class="chips">{filtres}</p>
-      <dl class="repo-facts">{"".join(rows)}</dl>
+      <div class="repo-head">{_ext(url, f"<strong>{e(nom)}</strong> <small>{e(repo)}</small>", "repo-link")}</div>
+      {"".join(lignes)}
+      {pills_html}
+      <p class="repo-l live" hidden><span class="k">En production</span> <span class="val"></span></p>
+      {prs}
+      <p class="chips">{" ".join(_filtre_depot(c) for c in clones)}</p>
     </li>"""
 
 
-def _panneau_html(p: Projet) -> str:
-    if p.etats is None:
+LIEN_TOKEN = "https://github.com/thomdlnn/scope-2.0/blob/main/README.fr.md#optionnel--un-token-github"
+
+
+def _depots_html(p: Projet) -> str:
+    if not p.depots:
         return ""
+    if p.etats is None:
+        puces = " ".join(_filtre_depot(x.nom, x.relatif) for x in p.depots)
+        return f"""<section class="depots" aria-labelledby="depots-titre">
+  <h2 class="sous-titre" id="depots-titre">Dépôts · clic pour filtrer</h2>
+  <p class="chips">{puces}</p>
+  <p class="invitation">Ajoutez un token GitHub en lecture seule (<code>SCOPE_GH_TOKEN</code> dans <code>.env</code>) pour voir ici les PR ouvertes, les derniers commits et les déploiements. {_ext(LIEN_TOKEN, "Comment faire")}</p>
+</section>"""
     clones: dict[str, list[str]] = {}
     for d in p.depots:
         if d.github:
             clones.setdefault(d.github, []).append(d.nom)
     cartes = "".join(_repo_html(r, st, clones.get(r, [])) for r, st in p.etats)
     hors = "".join(
-        f'<li class="repo-card"><div class="repo-head"><strong>{e(d.nom)}</strong></div>'
-        f'<p class="muted">pas de remote origin sur GitHub</p>'
-        f'<p class="chips"><button type="button" class="chip" data-filtre-depot="{e(d.nom)}">{e(d.nom)}</button></p></li>'
+        f'<li class="repo-card repo-sans"><div class="repo-head"><strong>{e(d.nom)}</strong></div>'
+        f'<p class="muted repo-l">pas de remote origin sur GitHub</p>'
+        f'<p class="chips">{_filtre_depot(d.nom, d.relatif)}</p></li>'
         for d in p.sans_github
     )
-    return f"""<aside class="sidebar" id="sidebar" aria-label="Dépôts du projet">
-  <div class="sidebar-head">
-    <h2>Dépôts</h2>
-    <button type="button" class="toggle" id="sidebar-toggle" aria-controls="sidebar-body" aria-expanded="true" title="Replier le panneau"><span aria-hidden="true">«</span><span class="sr-only">Replier le panneau</span></button>
-  </div>
-  <div class="sidebar-body" id="sidebar-body"><ul class="repo-list">{cartes}{hors}</ul></div>
-</aside>"""
+    return f"""<section class="depots" aria-labelledby="depots-titre">
+  <h2 class="sous-titre" id="depots-titre">Dépôts · clic pour filtrer</h2>
+  <ul class="repo-grid">{cartes}{hors}</ul>
+</section>"""
 
 
 def _kpis_html(p: Projet) -> str:
@@ -361,45 +407,162 @@ def _kpis_html(p: Projet) -> str:
             f'<li class="kpi" id="health" data-url="{e(sante)}"><span class="k">Santé</span>'
             f'<a class="badge" href="{e(sante)}" rel="noopener noreferrer" target="_blank">vérification…</a></li>'
         )
+    if p.illisibles:
+        n = len(p.illisibles)
+        items.append(
+            f'<li class="kpi alerte-kpi"><a href="#illisibles" data-ouvrir="illisibles">'
+            f'{n} rapport{"s" if n > 1 else ""} illisible{"s" if n > 1 else ""}</a></li>'
+        )
     return f'<ul class="kpis" aria-label="Résumé du projet">{"".join(items)}</ul>' if items else ""
 
 
-# --- Page projet -------------------------------------------------------------------
-def render_project(p: Projet, generated: datetime, empreinte: str, intervalle: float) -> str:
-    depots = sorted({d.depot for d in p.demandes} | {x.nom for x in p.depots})
-    statuts = [s for s in (ATTENTE, EN_COURS, TERMINE, ECHEC, ILLISIBLE) if any(d.etat == s for d in p.demandes)]
-    depot_opts = "".join(f'<option value="{e(r)}">{e(r)}</option>' for r in depots)
-    statut_opts = "".join(f'<option value="{e(s)}">{e(STATUT_LABELS[s])}</option>' for s in statuts)
-    chips = " ".join(
-        f'<button type="button" class="chip" data-filtre-depot="{e(x.nom)}" title="{e(x.relatif)}">{e(x.nom)}</button>'
-        for x in p.depots
+# --- Volet : vue d'un projet ----------------------------------------------------------
+STATUT_FILTRES = (
+    (ATTENTE, "En attente"),
+    (EN_COURS, "En cours"),
+    (TERMINE, "Terminées"),
+    (ECHEC, "Échec"),
+    (ILLISIBLE, "Illisibles"),
+)
+
+
+def _filtres_html(p: Projet) -> str:
+    puces = ['<button type="button" class="chip" data-filtre-statut="" aria-pressed="true">Toutes</button>']
+    for statut, label in STATUT_FILTRES:
+        n = sum(1 for d in p.demandes if d.etat == statut)
+        if n:
+            puces.append(
+                f'<button type="button" class="chip" data-filtre-statut="{statut}" aria-pressed="false">'
+                f'{label} <span class="n">{n}</span></button>'
+            )
+    return f"""<div class="filtres" id="filtres" role="group" aria-label="Filtrer par statut">
+  {"".join(puces)}
+  <span class="count" id="count" aria-live="polite">{len(p.demandes)} demande(s)</span>
+</div>"""
+
+
+def _bloc_lignes(ident: str, titre: str, demandes: list[Demande], maintenant: datetime, premiere_ouverte: bool = False, cls: str = "") -> str:
+    if not demandes:
+        return ""
+    return f"""<section class="bloc {cls}" id="{ident}" aria-labelledby="{ident}-titre">
+  <h2 id="{ident}-titre">{e(titre)} <span class="n">{len(demandes)}</span></h2>
+  <div class="rows">{_lignes(demandes, maintenant, premiere_ouverte)}</div>
+</section>"""
+
+
+def _illisibles_html(p: Projet) -> str:
+    if not p.illisibles:
+        return ""
+    n = len(p.illisibles)
+    lignes = "".join(
+        f'<li class="demande" id="{e(d.ident)}" data-depot="{e(d.depot)}" data-statut="{ILLISIBLE}">'
+        f'<code>{e(_fichier(d))}</code> <span class="error">{e(d.erreur)}</span></li>'
+        for d in p.illisibles
     )
-    anciennes = p.anciennes(generated)
+    return f"""<details class="bloc illis" id="illisibles">
+  <summary>{n} rapport{"s" if n > 1 else ""} illisible{"s" if n > 1 else ""}</summary>
+  <ul>{lignes}</ul>
+</details>"""
+
+
+def _volet_html(p: Projet, maintenant: datetime, root: str) -> str:
+    attente = _trier(p.attente)
+    bloc_attente = (
+        f"""<section class="bloc attente" id="attente" aria-labelledby="attente-titre">
+  <h2 id="attente-titre">Vous êtes attendu <span class="n">{len(attente)}</span></h2>
+  {"".join(_demande_html(d, maintenant) for d in attente)}
+</section>"""
+        if attente
+        else ""
+    )
+    anciennes = _trier(p.anciennes(maintenant))
     plus = (
         f"""<details class="bloc anciennes" id="anciennes"><summary>Plus anciennes ({len(anciennes)})</summary>
-  {"".join(_demande_html(d, generated) for d in anciennes)}
+  <div class="rows">{_lignes(anciennes, maintenant)}</div>
 </details>"""
         if anciennes
         else ""
     )
-    panneau = _panneau_html(p)
-    body = f"""<nav class="crumbs"><a href="../">Accueil</a> / <span>{e(p.titre)}</span></nav>
-<div class="project-head"><h1>{e(p.titre)}</h1>{_kpis_html(p)}</div>
-{'<div class="layout" id="layout">' + panneau + '<div class="content">' if panneau else '<div class="content">'}
-<form class="filters" id="filters" aria-label="Filtres">
-  <label>Dépôt <select name="depot"><option value="">Tous</option>{depot_opts}</select></label>
-  <label>Statut <select name="statut"><option value="">Tous</option>{statut_opts}</select></label>
-  <span class="count" id="count" aria-live="polite">{len(p.demandes)} demande(s)</span>
-  {f'<p class="chips">{chips}</p>' if chips and p.etats is None else ''}
-</form>
-{_section_attente("attente", p.attente, generated)}
-{_section("en-cours", "En cours", p.en_cours, generated, cls="en-cours")}
-{_section("recentes", "7 derniers jours", p.recentes(generated), generated)}
-{plus}
-{_section("illisibles", "Rapports illisibles", p.illisibles, generated, cls="illisibles")}
-<p class="empty" id="no-match" hidden>Aucune demande ne correspond aux filtres.</p>
-</div>{'</div>' if panneau else ''}"""
-    return page(f"{p.titre} — SCOPE", body, "..", generated, empreinte, intervalle, wide=bool(panneau))
+    n = len(p.demandes)
+    derniere = f" · dernière activité {_date_courte(p.derniere)}" if p.derniere else ""
+    vide = '<p class="empty">Aucune demande pour l\'instant.</p>' if not p.demandes else ""
+    return f"""<section class="volet" id="volet" aria-labelledby="volet-titre" data-projet="{e(p.slug)}">
+  <a class="retour" href="{root}/">← Projets</a>
+  <header class="volet-head">
+    <h1 id="volet-titre">{e(p.titre)}</h1>{_pastille_projet(p, long=True)}
+    <span class="volet-meta">{n} demande{"s" if n > 1 else ""}{derniere}</span>
+  </header>
+  {_kpis_html(p)}
+  {_depots_html(p)}
+  {_filtres_html(p) if p.demandes else vide}
+  {bloc_attente}
+  {_bloc_lignes("en-cours", "En cours", _trier(p.en_cours), maintenant, premiere_ouverte=True, cls="en-cours")}
+  {_bloc_lignes("recentes", "7 derniers jours", _trier(p.recentes(maintenant)), maintenant)}
+  {plus}
+  {_illisibles_html(p)}
+  <p class="empty" id="no-match" hidden>Aucune demande ne correspond aux filtres.</p>
+</section>"""
+
+
+# --- Pages : accueil et /<projet>/ (même mise en page) ---------------------------------
+def render_vue(
+    projets: list[Projet],
+    selection: Projet | None,
+    generated: datetime,
+    empreinte: str,
+    intervalle: float,
+    alertes: list[str] | None = None,
+    root: str = ".",
+    accueil: bool = True,
+) -> str:
+    """Colonne de tuiles à gauche, projet sélectionné dans le volet à droite."""
+    alerte = (
+        '<div class="card error-box"><strong>Réglages ignorés (projects/*.yml)</strong><ul>'
+        + "".join(f"<li>{e(a)}</li>" for a in alertes)
+        + "</ul></div>"
+        if alertes
+        else ""
+    )
+    if not projets:
+        body = f"""{alerte}
+<p class="empty">Aucun rapport trouvé. Installez la consigne dans un dépôt avec <code>./scope.sh init &lt;projet&gt; &lt;dossier-du-clone&gt;</code>, puis demandez quelque chose à votre agent.</p>"""
+        return page("SCOPE", body, root, generated, empreinte, intervalle, main_class="wide")
+    n = sum(len(p.attente) for p in projets)
+    courant = "true" if accueil else "page"
+    tuiles = "\n".join(
+        _tuile_html(p, root, generated, courant if selection is not None and p.slug == selection.slug else None)
+        for p in _ordre_projets(projets)
+    )
+    volet = _volet_html(selection, generated, root) if selection is not None else ""
+    body = f"""{alerte}
+<div class="vue">
+  <aside class="colonne" id="colonne">
+    <p class="resume-attente {"attente" if n else "calme"}" id="attente-total">{e(en_attente_texte(n))}</p>
+    <nav class="tuiles" aria-label="Projets">
+{tuiles}
+    </nav>
+  </aside>
+  {volet}
+</div>"""
+    titre = "SCOPE" if accueil or selection is None else f"{selection.titre} — SCOPE"
+    return page(titre, body, root, generated, empreinte, intervalle, main_class="wide " + ("vue-accueil" if accueil else "vue-projet"))
+
+
+def render_home(projets: list[Projet], generated: datetime, empreinte: str, intervalle: float, alertes: list[str] | None = None) -> str:
+    """Accueil : le volet montre le projet le plus urgent (1er dans l'ordre des tuiles)."""
+    ordre = _ordre_projets(projets)
+    return render_vue(projets, ordre[0] if ordre else None, generated, empreinte, intervalle, alertes)
+
+
+def render_project(
+    p: Projet,
+    generated: datetime,
+    empreinte: str,
+    intervalle: float,
+    projets: list[Projet] | None = None,
+    alertes: list[str] | None = None,
+) -> str:
+    return render_vue(projets or [p], p, generated, empreinte, intervalle, alertes, root="..", accueil=False)
 
 
 # --- Données et écriture -------------------------------------------------------------
@@ -461,7 +624,7 @@ def write_site(
     for p in projets:
         d = out / p.slug
         d.mkdir(exist_ok=True)
-        (d / "index.html").write_text(render_project(p, generated, empreinte, intervalle), encoding="utf-8")
+        (d / "index.html").write_text(render_project(p, generated, empreinte, intervalle, projets, alertes), encoding="utf-8")
     data = {"genere_a": iso(generated), "version": __version__, "empreinte": empreinte, "projets": donnees(projets)}
     (out / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     ecrire_etat(out, empreinte, generated, intervalle)

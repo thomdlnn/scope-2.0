@@ -171,7 +171,8 @@ def test_sans_token_comme_en_phase_1(tmp_path):
     assert demo.etats is None and demo.reglages.sante
     write_site(tmp_path / "s", projets, T, alertes=erreurs)
     page = (tmp_path / "s" / "demo" / "index.html").read_text()
-    assert 'id="sidebar"' not in page and "PR ouvertes" not in page
+    assert '<span class="k">PR ouvertes</span>' not in page and "repo-card" not in page
+    assert 'class="invitation"' in page  # invitation à ajouter un token
     assert 'id="health"' in page  # la santé ne dépend pas du token
     assert "Réglages ignorés" in (tmp_path / "s" / "index.html").read_text()
 
@@ -187,12 +188,18 @@ def test_avec_token_panneau_des_depots(tmp_path):
     out = tmp_path / "s"
     write_site(out, projets, T, alertes=erreurs)
     page = (out / "demo" / "index.html").read_text()
-    assert 'id="sidebar"' in page and 'class="wide"' in page
+    assert 'class="invitation"' not in page and 'id="sidebar"' not in page
+    assert page.count('<li class="repo-card" data-repo-name=') == 2
+    assert 'data-repo-name="demo-api"' in page and "<small>acme/demo-api</small>" in page
     assert "#12 Page de login Google" in page and "dependabot[bot]" in page and ">brouillon<" in page
     assert "PR non lues" in page and "2 commit(s) à déployer" in page and "à jour" in page
     assert "Corrige la pagination (#4)" in page
     assert 'data-filtre-depot="demo-front"' in page
-    assert "2 PR ouverte(s)" in (out / "index.html").read_text()
+    home = (out / "index.html").read_text()
+    tuile = home[home.index('href="./demo/"') : home.index("</a>", home.index('href="./demo/"'))]
+    assert "<b>2</b> PR" in tuile
+    outils_page = (out / "outils" / "index.html").read_text()
+    assert "pas de remote origin sur GitHub" in outils_page and 'data-filtre-depot="scope-cli"' in outils_page
     data = json.loads((out / "data.json").read_text())
     gh = next(p for p in data["projets"] if p["slug"] == "demo")["github"]
     assert gh[1]["etat"]["last_commit"]["sha"] == FRONT_SHA
