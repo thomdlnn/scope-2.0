@@ -12,7 +12,7 @@ SCOPE keeps you on top of everything you have asked your AI coding agents (Claud
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/accueil-sombre.png">
-  <img alt="SCOPE home page: waiting actions, then one block per project" src="docs/img/accueil.png">
+  <img alt="SCOPE: projects as tiles on the left, the selected project in a pane on the right" src="docs/img/accueil.png">
 </picture>
 
 ## Quick start
@@ -67,7 +67,9 @@ your clones (SCOPE_ROOT, read-only)        generator (every 3 s)                
 - **Universal.** Any agent that can follow written instructions works: the contract is a Markdown file.
 - **Live.** The page checks `etat.json` every few seconds and replaces its content when something changes, keeping your filters and expanded sections. The header says when the reports were last checked, and turns orange if generation seems to have stopped.
 
-The **home page** first states how many **actions are waiting** for you ("Aucune action en attente", or "2 actions en attente: my-project (1), …"), then shows **one block per project**, the ones waiting for you first: pending questions (with the repository and the request), requests **in progress** (flagged when the agent has not updated them for an hour) and, collapsed, those of **the last 7 days**. A **project page** shows the same blocks, with filters by repository and status, expandable details and actions as badges.
+On the left, the page shows how many **actions are waiting** for you, then **one tile per project**, the ones waiting for you first. Each tile gives the project's state at a glance: an orange edge when it waits for you, blue when an agent is working, grey when it is quiet, with the number of requests in progress, unreadable reports and agents gone **silent** for more than an hour.
+
+Clicking a tile opens the project in the **pane** on the right (address `/<project>/`; the home page opens the most urgent project). The pane only shows in full what waits for you (the question, the repository and the request); requests **in progress** (the latest one expanded), those of **the last 7 days** and older ones are **compact rows** that expand on click. Filter by repository and status with chips that show the counts; the filter is kept in the address. Unreadable reports are grouped in a collapsed red box. On a phone, the home page only shows the tiles and `/<project>/` only the pane, with a "← Projets" link.
 
 ## The report
 
@@ -116,11 +118,11 @@ Other agents rely on the instructions in `AGENTS.md`.
 
 ## Optional: a GitHub token
 
-Without a token, SCOPE makes no network call. With a **read-only** GitHub token, each project page also gets a **Repositories** panel:
+Without a token, SCOPE makes no network call, and each project pane shows a discreet invitation to add one instead. With a **read-only** GitHub token, each repository of the project becomes a **card** in the pane (clicking its clone name filters the requests):
 
 - repositories are **deduced from the clones** (`git remote get-url origin`), with nothing to list. Credentials in a remote URL are never shown;
-- for each repository: **all open pull requests** (by anyone, drafts flagged), and the last commit of the default branch;
-- the home page shows the number of open PRs per project.
+- for each repository: **all open pull requests** (by anyone, drafts flagged, in an expandable list), and the last commit of the default branch;
+- the tiles show the number of open PRs per project.
 
 ```bash
 cp .env.example .env    # then set SCOPE_GH_TOKEN=…

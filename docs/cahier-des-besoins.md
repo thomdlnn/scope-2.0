@@ -98,7 +98,7 @@ Page de login ajoutée au frontend — repo boutique-front, commit a1b2c3d, PR #
 
 Une page web unique répond à deux questions : qu'a fait l'IA, et que dois-je faire ensuite (nouveau prompt, PR à relire, choix à faire, mise en production).
 
-La page d'accueil liste les projets (par exemple « Boutique », ou SCOPE lui-même). Chaque projet a sa propre page avec les vues ci-dessous, limitées à ses repos. Initialiser un projet demande trois choses : son nom, la liste de ses repos, et le bloc d'instructions IA à poser dans chacun.
+La page d'accueil liste les projets en tuiles (par exemple « Boutique », ou SCOPE lui-même). Un clic sur une tuile ouvre le projet dans un volet, à côté des tuiles, avec sa propre adresse et les vues ci-dessous, limitées à ses repos. Initialiser un projet demande trois choses : son nom, la liste de ses repos, et le bloc d'instructions IA à poser dans chacun.
 
 | Vue | Contenu | Source | Priorité |
 | --- | --- | --- | --- |

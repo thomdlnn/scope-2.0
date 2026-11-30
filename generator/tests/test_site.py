@@ -2,7 +2,8 @@
 
 import json
 import os
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 
 from scope_gen import cli
 from scope_gen.locale import collecter
@@ -20,22 +21,52 @@ def site(tmp_path):
     return out, projets
 
 
+def _tuiles(html):
+    """(état, slug) de chaque tuile, dans l'ordre."""
+    nav = html[html.index('<nav class="tuiles"') : html.index("</nav>")]
+    return re.findall(r'<a class="tuile (\w+)" href="[^"]*?([\w-]+)/"', nav)
+
+
+def _tuile(html, slug):
+    nav = html[html.index('<nav class="tuiles"') : html.index("</nav>")]
+    debut = nav.index(f'{slug}/"')
+    return nav[debut : nav.index("</a>", debut)]
+
+
+def _bloc(html, ident, fin="</section>"):
+    debut = html.index(f'id="{ident}"')
+    return html[debut : html.index(fin, debut)]
+
+
 def test_accueil(tmp_path):
     out, projets = site(tmp_path)
     home = (out / "index.html").read_text()
     n = sum(len(p.attente) for p in projets)
-    assert f'id="attente">{n} actions en attente : ' in home and "Rien ne vous attend" not in home
-    # Un bloc par projet, ceux qui attendent quelque chose d'abord.
-    demo = home[home.index('id="projet-demo"') :]
-    assert '<a class="projet-link" href="demo/">' in demo
-    attente = demo[demo.index('id="attente-demo"') : demo.index('id="en-cours-demo"')]
-    assert "quel Client ID Google dois-je utiliser ?" in attente
-    assert "Page de login avec authentification Google" in attente and "demo-front" in attente
-    assert "Il faut un token." not in attente  # attente levée
-    en_cours = demo[demo.index('id="en-cours-demo"') : demo.index('id="recentes-demo"')]
-    assert "Sans nouvelles depuis" in en_cours and en_cours.count('class="card demande"') == 2
-    assert "Initialisation du front." not in home  # plus de 7 jours
-    assert '<meta name="scope-intervalle" content="3">' in home
+    assert f'id="attente-total">{n} actions en attente</p>' in home
+    # Une tuile par projet, dans l'ordre de _ordre_projets (attente d'abord).
+    assert _tuiles(home) == [("attente", "demo"), ("attente", "outils")]
+    assert '<a class="tuile attente" href="./demo/" aria-current="true">' in home
+    # D8 : sur l'accueil, le volet est celui du 1er projet.
+    assert 'class="wide vue-accueil"' in home and 'data-projet="demo"' in home
+    assert "quel Client ID Google dois-je utiliser ?" in home
+    assert "<title>SCOPE</title>" in home and '<meta name="scope-intervalle" content="3">' in home
+    assert '<select name="depot">' not in home and 'id="sidebar"' not in home and "<form" not in home
+
+
+def test_tuiles_etats_et_stats(tmp_path):
+    racine = construire(tmp_path / "r", T)
+    rapport(depot(racine, "calme/app", projet="calme"), T - timedelta(days=1), "x", "---\nstatut: termine\n---\n## Résumé\nFini\n")
+    rapport(depot(racine, "actif/app", projet="actif"), T - timedelta(minutes=3), "y", "---\nstatut: en-cours\n---\n## Résumé\nEn route\n")
+    write_site(tmp_path / "s", collecter(racine), T)
+    home = (tmp_path / "s" / "index.html").read_text()
+    assert _tuiles(home) == [("attente", "demo"), ("attente", "outils"), ("actif", "actif"), ("calme", "calme")]
+    demo = _tuile(home, "demo")
+    assert '<span class="pill warn dot" title="1 action en attente">1</span>' in demo
+    assert "<b>2</b> en cours" in demo and "2 illisibles" in demo and "muet depuis 3 h" in demo
+    assert " PR</span>" not in demo  # pas de token
+    assert '<span class="pill info dot" title="1 en cours">1</span>' in _tuile(home, "actif")
+    calme = _tuile(home, "calme")
+    assert '<span class="pill">calme</span>' in calme and '<time class="court"' in calme
 
 
 def test_en_attente_texte():
@@ -51,19 +82,49 @@ def test_accueil_sans_attente(tmp_path):
     rapport(d, T, "x", "---\nstatut: termine\n---\n## Résumé\nFini\n")
     write_site(tmp_path / "s", collecter(racine), T)
     home = (tmp_path / "s" / "index.html").read_text()
-    assert "Aucune action en attente" in home and 'id="recentes-p"' in home
+    assert 'class="resume-attente calme" id="attente-total">Aucune action en attente</p>' in home
+    assert _tuiles(home) == [("calme", "p")]
     page = (tmp_path / "s" / "p" / "index.html").read_text()
-    assert '<h2 id="attente-titre">Aucune action en attente</h2>' in page
+    assert 'id="attente"' not in page and 'id="recentes"' in page  # pas de bloc d'attente vide
 
 
 def test_page_projet(tmp_path):
     out, _ = site(tmp_path)
     page = (out / "demo" / "index.html").read_text()
-    assert '<option value="demo-front">' in page and 'data-filtre-depot="demo-api"' in page
-    assert 'class="action a-deploy">déploiement</span>' in page and "PR #42" in page
-    assert "Plus anciennes (1)" in page and "Initialisation du front." in page
-    assert 'id="illisibles"' in page and "YAML invalide" in page
-    assert page.count("<details id=") == 8  # une section Détail par demande valide
+    # Même mise en page que l'accueil, tuile demo sélectionnée.
+    assert 'class="wide vue-projet"' in page and "<title>demo — SCOPE</title>" in page
+    assert '<a class="tuile attente" href="../demo/" aria-current="page">' in page
+    assert 'href="../outils/">' in page and 'aria-current="page"' not in _tuile(page, "outils")
+    assert '<a class="retour" href="../">← Projets</a>' in page
+    assert '<h1 id="volet-titre">demo</h1>' in page
+    # Filtres en boutons, plus de <select> ni de panneau.
+    assert '<select name="depot">' not in page and 'id="sidebar"' not in page
+    assert 'data-filtre-depot="demo-api"' in page and 'data-filtre-depot="demo-front"' in page
+    assert 'data-filtre-statut="en-cours" aria-pressed="false">En cours <span class="n">2</span>' in page
+    assert 'data-filtre-statut="illisible"' in page and 'id="count" aria-live="polite">10 demande(s)' in page
+    # La question dans une grande carte.
+    attente = _bloc(page, "attente")
+    assert 'Vous êtes attendu <span class="n">1</span>' in attente and '<article class="card demande"' in attente
+    assert "quel Client ID Google dois-je utiliser ?" in attente and "Il faut un token." not in attente
+    # En cours : 2 lignes, la 1re ouverte (D4), la silencieuse signalée.
+    en_cours = _bloc(page, "en-cours")
+    lignes = re.findall(r'<details class="row demande[^"]*"[^>]*>', en_cours)
+    assert len(lignes) == 2 and lignes[0].endswith(" open>") and not lignes[1].endswith(" open>")
+    assert "muet 3 h" in en_cours and "Sans nouvelles" in en_cours
+    # 7 derniers jours en lignes repliées, actions PR et déploiement sur la ligne.
+    recentes = _bloc(page, "recentes")
+    assert recentes.count('<details class="row demande"') == 4 and " open>" not in recentes
+    assert 'class="action a-deploy">déploiement</span>' in recentes and "PR #42" in recentes
+    anciennes = _bloc(page, "anciennes", "\n</details>")
+    assert "Plus anciennes (1)" in anciennes and "Initialisation du front." in anciennes
+    assert page.count("Initialisation du front.") == 2  # résumé de la ligne et corps, rien ailleurs
+    assert "Initialisation du front." not in page[: page.index('id="anciennes"')]
+    # Illisibles : un seul encart replié.
+    illis = _bloc(page, "illisibles", "</details>")
+    assert '<details class="bloc illis"' in page and "2 rapports illisibles" in illis and "YAML invalide" in illis
+    assert 'data-ouvrir="illisibles"' in page
+    # Sans token : invitation, pas de carte de dépôt.
+    assert 'class="invitation"' in page and "SCOPE_GH_TOKEN" in page and "repo-card" not in page
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page and "<script>alert" not in page
     assert "demo/demo-front/.scope/rapports/" in page
 

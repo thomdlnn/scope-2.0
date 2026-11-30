@@ -12,7 +12,7 @@ SCOPE vous guide **pendant que vous travaillez** entre toutes les demandes faite
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/accueil-sombre.png">
-  <img alt="Accueil de SCOPE : actions en attente, puis un bloc par projet" src="docs/img/accueil.png">
+  <img alt="SCOPE : les projets en tuiles à gauche, le projet sélectionné dans un volet à droite" src="docs/img/accueil.png">
 </picture>
 
 ## Démarrage
@@ -67,7 +67,9 @@ vos clones (SCOPE_ROOT, lecture seule)     générateur (toutes les 3 s)        
 - **Universel.** Tout agent capable de suivre une consigne écrite convient : le contrat est un fichier Markdown.
 - **En direct.** La page relit `etat.json` toutes les quelques secondes et remplace son contenu quand quelque chose change, en gardant vos filtres et les sections dépliées. L'en-tête indique la dernière lecture des rapports et passe en orange si la génération semble arrêtée.
 
-L'**accueil** annonce d'abord le nombre d'**actions en attente** (« Aucune action en attente », sinon « 2 actions en attente : mon-projet (1), … »), puis montre **un bloc par projet**, ceux qui attendent quelque chose en premier : les questions en attente (avec le dépôt et la demande), les demandes **en cours** (signalées quand l'agent n'a rien mis à jour depuis une heure) et, repliées, celles des **7 derniers jours**. La **page d'un projet** reprend ces blocs, avec des filtres par dépôt et par statut, le détail dépliable et les actions en badges.
+La page montre à gauche le nombre d'**actions en attente**, puis **une tuile par projet**, ceux qui attendent quelque chose en premier. Chaque tuile donne l'état du projet d'un coup d'œil : liseré orange s'il vous attend, bleu si un agent travaille, gris s'il est calme, avec le nombre de demandes en cours, les rapports illisibles et un agent **muet** depuis plus d'une heure.
+
+Un clic sur une tuile ouvre le projet dans le **volet** de droite (adresse `/<projet>/` ; l'accueil ouvre le projet le plus urgent). Le volet montre en grand seulement ce qui vous attend (la question, le dépôt et la demande) ; les demandes **en cours** (la plus récente dépliée), celles des **7 derniers jours** et les plus anciennes sont des **lignes compactes** qui se déplient. On filtre par dépôt et par statut avec des pastilles qui donnent les compteurs ; le filtre est gardé dans l'adresse. Les rapports illisibles sont regroupés dans un encart rouge replié. Sur téléphone, l'accueil ne montre que les tuiles et `/<projet>/` que le volet, avec un lien « ← Projets ».
 
 ## Le rapport
 
@@ -116,11 +118,11 @@ Les autres agents s'appuient sur la consigne d'`AGENTS.md`.
 
 ## Optionnel : un token GitHub
 
-Sans token, SCOPE ne fait aucun appel réseau. Avec un token GitHub **en lecture seule**, chaque page projet gagne un panneau **Dépôts** :
+Sans token, SCOPE ne fait aucun appel réseau, et le volet de chaque projet affiche à la place une invitation discrète à en ajouter un. Avec un token GitHub **en lecture seule**, chaque dépôt du projet devient une **carte** dans le volet (un clic sur son nom de clone filtre les demandes) :
 
 - les dépôts sont **déduits des clones** (`git remote get-url origin`), sans liste à écrire. D'éventuels identifiants dans l'URL du remote ne sont jamais affichés ;
-- pour chaque dépôt : **toutes les pull requests ouvertes** (par n'importe qui, brouillons signalés) et le dernier commit de la branche par défaut ;
-- l'accueil indique le nombre de PR ouvertes par projet.
+- pour chaque dépôt : **toutes les pull requests ouvertes** (par n'importe qui, brouillons signalés, dans une liste dépliable) et le dernier commit de la branche par défaut ;
+- les tuiles indiquent le nombre de PR ouvertes par projet.
 
 ```bash
 cp .env.example .env    # puis renseignez SCOPE_GH_TOKEN=…

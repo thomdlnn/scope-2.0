@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 — 2026-11-27
+
+Nouvelle interface : les projets en tuiles, le projet sélectionné dans un volet. Le format des rapports, `data.json`, `etat.json` et les adresses ne changent pas.
+
+### Ajouté
+- **Tuiles projet** dans une colonne qui reste visible au défilement : liseré d'état (attente, actif, calme), pastille (attentes ou demandes en cours), demandes en cours, PR ouvertes (avec token), rapports illisibles, agent muet depuis plus d'une heure, dernière activité d'un projet calme.
+- **Volet projet** : en-tête et indicateurs (dont « N rapports illisibles »), dépôts qui filtrent, pastilles de statut avec compteurs, la question en grande carte, le reste en **lignes compactes dépliables** (la 1ʳᵉ demande en cours dépliée), plus anciennes repliées, rapports illisibles dans un seul encart replié.
+- Sans token : puces de dépôts et **invitation discrète** à ajouter un token GitHub. Avec token : une carte par dépôt (dernier commit, déploiement, PR ouvertes dépliables, version en production).
+- Agent silencieux : « muet 3 h » en orange sur la ligne, recalculé dans le navigateur.
+- Téléphone : tuiles seules sur l'accueil, volet seul sur `/<projet>/` avec un lien « ← Projets ».
+
+### Modifié
+- `/` et `/<projet>/` partagent la même mise en page ; `/` ouvre le projet le plus urgent (sur grand écran).
+- La mise à jour en direct garde l'état **ouvert ou fermé** de chaque ligne (une ligne fermée ne se rouvre plus) et le défilement de la colonne de tuiles.
+
+### Retiré
+- Panneau **Dépôts** repliable (et sa préférence `scope.sidebar.collapsed`).
+- Listes déroulantes de filtres, remplacées par des boutons ; le format `#depot=…&statut=…` est conservé.
+- Page projet séparée et blocs par projet de l'accueil.
+
 ## 1.1.0 — 2026-11-19
 
 Token GitHub optionnel. Sans token, tout fonctionne comme en 1.0.0.
